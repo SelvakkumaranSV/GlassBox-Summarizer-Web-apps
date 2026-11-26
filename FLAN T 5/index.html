@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glass-Box Flan-T5 Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background-color: #0b0f19; color: #e2e8f0; }
+    .glass-card { background: rgba(17, 24, 39, 0.85); border: 1px solid rgba(51, 65, 85, 0.7); }
+    .token-pill { transition: all 0.12s ease; cursor: pointer; }
+    .token-pill:hover, .token-pill.active { transform: translateY(-1px); ring: 2px solid #818cf8; }
+    .src-token { transition: background-color 0.12s ease, color 0.12s ease; border-radius: 4px; padding: 1px 2px; }
+  </style>
+</head>
+<body class="min-h-screen font-sans antialiased">
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-indigo-500/20">T</div>
+        <div>
+          <h1 class="text-lg font-semibold tracking-tight text-white">Glass-Box Flan-T5 Studio</h1>
+          <p id="header-meta" class="text-xs text-slate-400">Loading pretrained Flan-T5 engine...</p>
+        </div>
+      </div>
+
+      <nav class="flex gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
+        <button onclick="switchTab('studio')" id="tab-studio" class="px-3 py-1.5 text-sm rounded-md font-medium bg-indigo-600 text-white">Decoding Studio</button>
+        <button onclick="switchTab('chat')" id="tab-chat" class="px-3 py-1.5 text-sm rounded-md font-medium text-slate-400 hover:text-white">Rolling Memory Chat</button>
+        <button onclick="switchTab('card')" id="tab-card" class="px-3 py-1.5 text-sm rounded-md font-medium text-slate-400 hover:text-white">Model Card</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6">
+    <!-- ==================== TAB 1: DECODING STUDIO ==================== -->
+    <section id="view-studio" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Left Controls -->
+      <div class="lg:col-span-5 space-y-5">
+        <div class="glass-card rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Input Dialogue</h2>
+            <span id="input-char-count" class="text-xs text-slate-500">0 chars</span>
+          </div>
+
+          <!-- Presets -->
+          <div id="presets-container" class="flex flex-wrap gap-2"></div>
+
+          <textarea id="dialogue-input" rows="8"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 p-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500 font-mono leading-relaxed"
+            placeholder="Paste a dialogue here (e.g., Speaker A: ...
+Speaker B: ...)"></textarea>
+        </div>
+
+        <!-- Decoding Knobs -->
+        <div class="glass-card rounded-xl p-4 space-y-4">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Beam Search Controls</h2>
+
+          <div class="grid grid-cols-2 gap-4 text-xs">
+            <div>
+              <div class="flex justify-between mb-1"><span class="text-slate-400">Beam Width (k)</span><span id="val-beam" class="font-mono text-indigo-400">4</span></div>
+              <input id="slider-beam" type="range" min="2" max="6" step="1" value="4" class="w-full accent-indigo-500" oninput="syncSliders()" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span class="text-slate-400">Length Penalty (α)</span><span id="val-lenpen" class="font-mono text-indigo-400">0.70</span></div>
+              <input id="slider-lenpen" type="range" min="0.2" max="1.6" step="0.1" value="0.7" class="w-full accent-indigo-500" oninput="syncSliders()" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span class="text-slate-400">Repetition Penalty</span><span id="val-reppen" class="font-mono text-indigo-400">1.20</span></div>
+              <input id="slider-reppen" type="range" min="1.0" max="2.0" step="0.05" value="1.2" class="w-full accent-indigo-500" oninput="syncSliders()" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span class="text-slate-400">No-Repeat N-Gram</span><span id="val-ngram" class="font-mono text-indigo-400">3</span></div>
+              <input id="slider-ngram" type="range" min="0" max="5" step="1" value="3" class="w-full accent-indigo-500" oninput="syncSliders()" />
+            </div>
+          </div>
+
+          <button id="run-btn" onclick="runComparison()"
+            class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20">
+            <span>Run Greedy vs. Beam Search</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Output & Glass-Box Inspector -->
+      <div class="lg:col-span-7 space-y-5">
+        <!-- Side-by-side Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="glass-card rounded-xl p-4 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider text-amber-400">Greedy Decoding</span>
+                <span id="greedy-latency" class="text-xs font-mono text-slate-400">— ms</span>
+              </div>
+              <p id="greedy-summary" class="text-sm text-slate-200 leading-relaxed min-h-[64px]">Run inference to see Greedy output.</p>
+            </div>
+            <div class="mt-3 pt-2 border-t border-slate-800 flex justify-between text-xs text-slate-400">
+              <span id="greedy-tokens">0 tokens</span>
+              <span id="greedy-conf">Conf: —</span>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-xl p-4 flex flex-col justify-between border-indigo-500/40">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider text-emerald-400">Beam Search</span>
+                <span id="beam-latency" class="text-xs font-mono text-slate-400">— ms</span>
+              </div>
+              <p id="beam-summary" class="text-sm text-slate-100 leading-relaxed min-h-[64px]">Run inference to see Beam Search output.</p>
+            </div>
+            <div class="mt-3 pt-2 border-t border-slate-800 flex justify-between text-xs text-slate-400">
+              <span id="beam-tokens">0 tokens</span>
+              <span id="beam-conf">Conf: —</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cross-Attention Inspector -->
+        <div class="glass-card rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-200">Cross-Attention Inspector</h2>
+              <p class="text-xs text-slate-400">Hover or click any generated token below to highlight the dialogue tokens it attended to (final decoder layer, 4-head average).</p>
+            </div>
+            <div class="flex gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
+              <button id="inspect-beam-btn" onclick="setInspectMode('beam')" class="px-2.5 py-1 rounded bg-indigo-600 text-white font-medium">Beam</button>
+              <button id="inspect-greedy-btn" onclick="setInspectMode('greedy')" class="px-2.5 py-1 rounded text-slate-400 hover:text-white">Greedy</button>
+            </div>
+          </div>
+
+          <!-- Generated Target Tokens -->
+          <div>
+            <div class="text-xs text-slate-400 mb-2 flex justify-between">
+              <span>Generated Summary Tokens (SentencePiece pieces)</span>
+              <span id="selected-token-prob" class="font-mono text-indigo-300">Hover a token to inspect</span>
+            </div>
+            <div id="tgt-tokens-box" class="flex flex-wrap gap-1.5 p-3 rounded-lg bg-slate-950/80 border border-slate-800 min-h-[54px] text-sm font-mono">
+              <span class="text-slate-500 text-xs">No tokens yet.</span>
+            </div>
+          </div>
+
+          <!-- Highlighted Source Tokens -->
+          <div>
+            <div class="text-xs text-slate-400 mb-2">Source Dialogue Attention Map</div>
+            <div id="src-tokens-box" class="p-4 rounded-lg bg-slate-950/80 border border-slate-800 min-h-[120px] text-sm leading-7 font-mono whitespace-pre-wrap">
+              <span class="text-slate-500 text-xs">Attention weights will appear here.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: ROLLING MEMORY CHAT ==================== -->
+    <section id="view-chat" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-7 glass-card rounded-xl p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-200">Live Multi-Turn Chat</h2>
+            <p class="text-xs text-slate-400">When turns exceed the token threshold, older messages are compressed into rolling memory so input stays inside the model's context window.</p>
+          </div>
+          <button onclick="resetChat()" class="text-xs px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Reset</button>
+        </div>
+
+        <!-- Token Budget Bar -->
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs text-slate-400">
+            <span>Context Budget (compresses at <span id="chat-threshold-label">140</span> tokens)</span>
+            <span id="chat-token-usage" class="font-mono text-indigo-400">0 / 512 tokens</span>
+          </div>
+          <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+            <div id="chat-token-bar" class="h-full bg-indigo-500 transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Compressed Memory Banner -->
+        <div id="memory-banner" class="hidden rounded-lg bg-emerald-950/50 border border-emerald-700/60 p-3 text-xs">
+          <div class="font-semibold text-emerald-400 mb-1">Compressed Rolling Memory (<span id="compression-count">0</span> compressions)</div>
+          <p id="memory-text" class="text-emerald-100 leading-relaxed"></p>
+        </div>
+
+        <!-- Active Turns Log -->
+        <div id="chat-log" class="flex-1 min-h-[240px] max-h-[360px] overflow-y-auto space-y-2 p-3 rounded-lg bg-slate-950 border border-slate-800 text-sm">
+          <p class="text-slate-500 text-xs">Add a few chat messages below to watch rolling memory and live summarization work.</p>
+        </div>
+
+        <!-- Add Turn Form -->
+        <div class="flex gap-2">
+          <input id="chat-speaker" type="text" value="Priya" class="w-28 rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" placeholder="Speaker" />
+          <input id="chat-message" type="text" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" placeholder="Type a dialogue turn and press Enter..." onkeydown="if(event.key==='Enter') sendChatTurn()" />
+          <button id="chat-send-btn" onclick="sendChatTurn()" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white">Add Turn</button>
+        </div>
+      </div>
+
+      <!-- Live Summary Sidebar -->
+      <div class="lg:col-span-5 glass-card rounded-xl p-5 space-y-4">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-200">Live Running Summary</h2>
+        <div class="p-4 rounded-lg bg-slate-950 border border-slate-800 min-h-[100px]">
+          <p id="chat-live-summary" class="text-sm text-slate-100 leading-relaxed">Waiting for first turn...</p>
+        </div>
+        <div class="text-xs text-slate-400 space-y-1">
+          <div class="font-semibold text-slate-300">Exact Encoder Context Sent to Model:</div>
+          <pre id="chat-encoder-context" class="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400 whitespace-pre-wrap font-mono max-h-[260px] overflow-y-auto">—</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: MODEL CARD ==================== -->
+    <section id="view-card" class="hidden space-y-6">
+      <div class="glass-card rounded-xl p-6 space-y-4">
+        <h2 class="text-lg font-semibold text-white">Pretrained Flan-T5 Encoder-Decoder</h2>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          Google's open-weight, instruction-tuned T5 (Apache 2.0), used as-is with no training on our side. Same Glass-Box app as the from-scratch model: greedy vs beam search, adjustable decoding parameters, and real cross-attention weights from the final decoder layer, pulled out with Hugging Face output_attentions.
+        </p>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
+          <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+            <div class="text-xs text-slate-400">Parameters</div>
+            <div id="card-params" class="text-lg font-mono font-semibold text-white">—</div>
+          </div>
+          <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+            <div class="text-xs text-slate-400">Tokenizer</div>
+            <div id="card-tok" class="text-lg font-mono font-semibold text-emerald-400">—</div>
+          </div>
+          <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+            <div class="text-xs text-slate-400">Context Window</div>
+            <div id="card-ctx" class="text-lg font-mono font-semibold text-white">—</div>
+          </div>
+          <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+            <div class="text-xs text-slate-400">Training Required</div>
+            <div class="text-lg font-mono font-semibold text-indigo-400">None (pretrained)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-xl p-6">
+        <h3 class="text-sm font-semibold uppercase tracking-wider text-slate-300 mb-3">Model Size Comparison</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
+              <tr><th class="py-2 pr-4">Model</th><th class="py-2 pr-4">Parameters</th><th class="py-2 pr-4">Trained by</th><th class="py-2">Tokenizer</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/70 font-mono text-xs text-slate-300">
+              <tr><td class="py-2.5 pr-4 font-sans">From-scratch Seq2Seq</td><td class="py-2.5 pr-4">9.48M</td><td class="py-2.5 pr-4">Me (TinyStories + SAMSum)</td><td class="py-2.5">8k Byte-BPE</td></tr>
+              <tr><td class="py-2.5 pr-4 font-sans">Flan-T5 small</td><td class="py-2.5 pr-4">~77M</td><td class="py-2.5 pr-4">Google (pretrained)</td><td class="py-2.5">32k SentencePiece</td></tr>
+              <tr class="bg-indigo-950/40 text-indigo-200 font-semibold"><td class="py-2.5 pr-4 font-sans">Flan-T5 base (default)</td><td class="py-2.5 pr-4">~248M</td><td class="py-2.5 pr-4">Google (pretrained)</td><td class="py-2.5">32k SentencePiece</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let lastResult = null;
+    let inspectMode = "beam";
+    let lockedIdx = null;
+    const sessionId = "sess_" + Math.random().toString(36).slice(2, 9);
+
+    function escapeHtml(str) {
+      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function switchTab(name) {
+      ["studio", "chat", "card"].forEach(t => {
+        document.getElementById("view-" + t).classList.toggle("hidden", t !== name);
+        const btn = document.getElementById("tab-" + t);
+        if (t === name) {
+          btn.className = "px-3 py-1.5 text-sm rounded-md font-medium bg-indigo-600 text-white";
+        } else {
+          btn.className = "px-3 py-1.5 text-sm rounded-md font-medium text-slate-400 hover:text-white";
+        }
+      });
+    }
+
+    function syncSliders() {
+      document.getElementById("val-beam").textContent = document.getElementById("slider-beam").value;
+      document.getElementById("val-lenpen").textContent = Number(document.getElementById("slider-lenpen").value).toFixed(2);
+      document.getElementById("val-reppen").textContent = Number(document.getElementById("slider-reppen").value).toFixed(2);
+      document.getElementById("val-ngram").textContent = document.getElementById("slider-ngram").value;
+    }
+
+    document.getElementById("dialogue-input").addEventListener("input", e => {
+      document.getElementById("input-char-count").textContent = e.target.value.length + " chars";
+    });
+
+    async function init() {
+      const [infoRes, presetsRes] = await Promise.all([fetch("/api/info"), fetch("/api/presets")]);
+      const info = await infoRes.json();
+      const { presets } = await presetsRes.json();
+
+      document.getElementById("header-meta").textContent =
+        `${info.model_name} · ${(info.params / 1e6).toFixed(0)}M params · ${info.tokenizer} · MAX_LEN=${info.max_len} · Running on ${info.device.toUpperCase()}`;
+      document.getElementById("card-params").textContent = info.params.toLocaleString();
+      document.getElementById("card-tok").textContent = info.tokenizer;
+      document.getElementById("card-ctx").textContent = info.max_len + " tokens";
+
+      // Populate presets
+      const container = document.getElementById("presets-container");
+      presets.forEach((p, idx) => {
+        const btn = document.createElement("button");
+        btn.className = "text-xs px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition";
+        btn.innerHTML = `<span class="text-indigo-400 mr-1">#</span>${escapeHtml(p.title)}`;
+        btn.onclick = () => {
+          document.getElementById("dialogue-input").value = p.dialogue;
+          document.getElementById("input-char-count").textContent = p.dialogue.length + " chars";
+          runComparison();
+        };
+        container.appendChild(btn);
+        if (idx === 0) {
+          document.getElementById("dialogue-input").value = p.dialogue;
+          document.getElementById("input-char-count").textContent = p.dialogue.length + " chars";
+        }
+      });
+    }
+
+    async function runComparison() {
+      const dialogue = document.getElementById("dialogue-input").value.trim();
+      if (!dialogue) return;
+
+      const btn = document.getElementById("run-btn");
+      btn.disabled = true;
+      btn.textContent = "Decoding...";
+
+      try {
+        const res = await fetch("/api/compare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            dialogue,
+            beam_width: Number(document.getElementById("slider-beam").value),
+            length_penalty: Number(document.getElementById("slider-lenpen").value),
+            repetition_penalty: Number(document.getElementById("slider-reppen").value),
+            no_repeat_ngram_size: Number(document.getElementById("slider-ngram").value),
+          }),
+        });
+        lastResult = await res.json();
+        lockedIdx = null;
+        renderResults();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Run Greedy vs. Beam Search";
+      }
+    }
+
+    function renderResults() {
+      if (!lastResult) return;
+      const { greedy, beam } = lastResult;
+
+      document.getElementById("greedy-summary").textContent = greedy.summary || "(empty)";
+      document.getElementById("greedy-latency").textContent = `${greedy.latency_ms} ms`;
+      document.getElementById("greedy-tokens").textContent = `${greedy.tgt_token_count} tokens`;
+      document.getElementById("greedy-conf").textContent = `Avg Conf: ${(greedy.avg_confidence * 100).toFixed(1)}%`;
+
+      document.getElementById("beam-summary").textContent = beam.summary || "(empty)";
+      document.getElementById("beam-latency").textContent = `${beam.latency_ms} ms`;
+      document.getElementById("beam-tokens").textContent = `${beam.tgt_token_count} tokens`;
+      document.getElementById("beam-conf").textContent = `Avg Conf: ${(beam.avg_confidence * 100).toFixed(1)}%`;
+
+      renderGlassBox();
+    }
+
+    function setInspectMode(mode) {
+      inspectMode = mode;
+      lockedIdx = null;
+      document.getElementById("inspect-beam-btn").className =
+        mode === "beam" ? "px-2.5 py-1 rounded bg-indigo-600 text-white font-medium" : "px-2.5 py-1 rounded text-slate-400 hover:text-white";
+      document.getElementById("inspect-greedy-btn").className =
+        mode === "greedy" ? "px-2.5 py-1 rounded bg-amber-600 text-white font-medium" : "px-2.5 py-1 rounded text-slate-400 hover:text-white";
+      renderGlassBox();
+    }
+
+    function renderGlassBox() {
+      if (!lastResult) return;
+      const data = lastResult[inspectMode];
+      const tgtBox = document.getElementById("tgt-tokens-box");
+      const srcBox = document.getElementById("src-tokens-box");
+
+      tgtBox.innerHTML = "";
+      data.tgt_tokens.forEach((tok, idx) => {
+        const prob = data.token_probs[idx] || 0;
+        const pill = document.createElement("span");
+        pill.className = "token-pill px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs";
+        pill.style.borderBottom = `2px solid rgba(99, 102, 241, ${Math.max(0.2, prob)})`;
+        pill.textContent = tok;
+        pill.onmouseenter = () => { if (lockedIdx === null) highlightAttention(idx); };
+        pill.onclick = () => {
+          lockedIdx = lockedIdx === idx ? null : idx;
+          highlightAttention(lockedIdx ?? idx);
+        };
+        tgtBox.appendChild(pill);
+      });
+
+      srcBox.innerHTML = data.src_tokens.map((tok, sIdx) => {
+        if (tok === "\\n") return `<span class="src-token text-slate-600" data-sidx="${sIdx}">↵</span>\n`;
+        return `<span class="src-token text-slate-300" data-sidx="${sIdx}">${escapeHtml(tok)}</span>`;
+      }).join("");
+
+      if (data.tgt_tokens.length > 0) highlightAttention(0);
+    }
+
+    function highlightAttention(tIdx) {
+      const data = lastResult[inspectMode];
+      const weights = data.attention_matrix[tIdx];
+      if (!weights) return;
+
+      const maxW = Math.max(...weights, 1e-6);
+      const prob = data.token_probs[tIdx] || 0;
+      document.getElementById("selected-token-prob").textContent =
+        `Token "${data.tgt_tokens[tIdx]}" · Confidence: ${(prob * 100).toFixed(1)}%${lockedIdx !== null ? " (locked)" : ""}`;
+
+      document.querySelectorAll("#tgt-tokens-box .token-pill").forEach((el, i) => {
+        el.classList.toggle("bg-indigo-600", i === tIdx);
+        el.classList.toggle("text-white", i === tIdx);
+        el.classList.toggle("bg-slate-900", i !== tIdx);
+      });
+
+      document.querySelectorAll("#src-tokens-box .src-token").forEach(el => {
+        const sIdx = Number(el.dataset.sidx);
+        const norm = (weights[sIdx] || 0) / maxW;
+        if (norm > 0.12) {
+          el.style.backgroundColor = `rgba(99, 102, 241, ${(norm * 0.85).toFixed(2)})`;
+          el.style.color = norm > 0.5 ? "#ffffff" : "#e2e8f0";
+        } else {
+          el.style.backgroundColor = "transparent";
+          el.style.color = "#94a3b8";
+        }
+      });
+    }
+
+    async function sendChatTurn() {
+      const speaker = document.getElementById("chat-speaker").value.trim() || "User";
+      const msgInput = document.getElementById("chat-message");
+      const message = msgInput.value.trim();
+      if (!message) return;
+
+      msgInput.value = "";
+      const res = await fetch("/api/chat/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, speaker, message }),
+      });
+      const data = await res.json();
+
+      document.getElementById("chat-token-usage").textContent = `${data.context_tokens} / ${data.max_len} tokens`;
+      document.getElementById("chat-token-bar").style.width = Math.min(100, (data.context_tokens / data.max_len) * 100) + "%";
+
+      if (data.memory) {
+        document.getElementById("memory-banner").classList.remove("hidden");
+        document.getElementById("memory-text").textContent = data.memory;
+        document.getElementById("compression-count").textContent = data.total_compressions;
+      }
+
+      document.getElementById("chat-log").innerHTML = data.turns.map(t =>
+        `<div class="p-2 rounded bg-slate-900 border border-slate-800 text-slate-200">${escapeHtml(t)}</div>`
+      ).join("");
+
+      document.getElementById("chat-live-summary").textContent = data.summary_result.summary;
+      document.getElementById("chat-encoder-context").textContent = data.context_text;
+    }
+
+    async function resetChat() {
+      await fetch("/api/chat/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+      document.getElementById("memory-banner").classList.add("hidden");
+      document.getElementById("chat-log").innerHTML = `<p class="text-slate-500 text-xs">Chat reset. Add a new turn below.</p>`;
+      document.getElementById("chat-live-summary").textContent = "Waiting for first turn...";
+      document.getElementById("chat-encoder-context").textContent = "—";
+      document.getElementById("chat-token-usage").textContent = "0 / 512 tokens";
+      document.getElementById("chat-token-bar").style.width = "0%";
+    }
+
+    init();
+  </script>
+</body>
+</html>
